@@ -1,0 +1,1345 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Trắc Nghiệm CSS (20 câu)</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter & Fira Code -->
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@500;600&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        code, .font-code {
+            font-family: 'Fira Code', monospace;
+        }
+        @keyframes slideInRight {
+            from { opacity: 0; transform: translateX(24px) scale(0.985); }
+            to { opacity: 1; transform: translateX(0) scale(1); }
+        }
+        .slide-animate {
+            animation: slideInRight 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            20%, 60% { transform: translateX(-6px); }
+            40%, 80% { transform: translateX(6px); }
+        }
+        .shake-animate {
+            animation: shake 0.4s ease-in-out;
+        }
+        @keyframes popIn {
+            0% { transform: scale(0.4); opacity: 0; }
+            70% { transform: scale(1.15); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .pop-animate {
+            animation: popIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+        }
+        #miniQrCanvas canvas,
+        #miniQrCanvas img {
+            margin: 0 auto;
+            border-radius: 8px;
+        }
+        @keyframes pulseDot {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.35); opacity: 0.6; }
+        }
+        .live-dot {
+            animation: pulseDot 1.6s infinite ease-in-out;
+        }
+        .quiz-card-shell {
+            background: rgba(15, 23, 42, 0.9);
+            border: 1px solid rgba(56, 189, 248, 0.28);
+            box-shadow: 0 24px 60px -15px rgba(2, 6, 23, 0.85), 0 0 0 1px rgba(148, 163, 184, 0.08) inset;
+        }
+        .option-pill-btn {
+            transition: transform 0.16s ease, border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .option-pill-btn:not(:disabled):hover {
+            transform: translateY(-2px);
+        }
+        .option-pill-btn:not(:disabled):active {
+            transform: scale(0.985);
+        }
+        html, body {
+            overflow-x: hidden;
+        }
+    </style>
+    <!-- Thư viện tạo mã QR -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <!-- Firebase SDK cho tương tác trực tuyến thời gian thực giữa các thiết bị -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'css-quiz-20-live';
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let unsubscribeRoom = null;
+        let unsubscribeFeed = null;
+        let broadcastChannel = null;
+        let currentRoomCode = 'PHONG-CSS';
+        let activeTeacherPrompt = 'Thử thách CSS: Chọn đáp án chính xác trước khi hết 20 giây!';
+
+        function normalizeRoomCode(code) {
+            const clean = String(code || 'PHONG-CSS')
+                .trim()
+                .toUpperCase()
+                .replace(/[^A-Z0-9_-]/g, '');
+            return clean || 'PHONG-CSS';
+        }
+
+        function updateSyncStatusBadge(mode, text) {
+            const badge = document.getElementById('liveSyncBadge');
+            const label = document.getElementById('liveSyncLabel');
+            if (!badge || !label) return;
+            label.textContent = text;
+            if (mode === 'online') {
+                badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-xs font-bold';
+            } else {
+                badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-xs font-bold';
+            }
+        }
+
+        function getLocalRoomEntries(roomCode) {
+            window.__localLiveRooms = window.__localLiveRooms || {};
+            window.__localLiveRooms[roomCode] = window.__localLiveRooms[roomCode] || {};
+            return Object.values(window.__localLiveRooms[roomCode]);
+        }
+
+        function getLocalRoomMessages(roomCode) {
+            window.__localLiveMessages = window.__localLiveMessages || {};
+            window.__localLiveMessages[roomCode] = window.__localLiveMessages[roomCode] || [];
+            return window.__localLiveMessages[roomCode];
+        }
+
+        function renderLiveFeed(messages) {
+            const feedEl = document.getElementById('liveInteractionFeed');
+            if (!feedEl) return;
+            const recent = [...messages]
+                .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+                .slice(-12);
+
+            if (recent.length === 0) {
+                feedEl.innerHTML = `<div class="text-xs text-slate-400 italic py-2">Chưa có tin nhắn hoặc tín hiệu tương tác nào trong phòng <strong class="text-cyan-300">${currentRoomCode}</strong>. Hãy gửi lời nhắn hoặc biểu cảm cho cả lớp!</div>`;
+                return;
+            }
+
+            feedEl.innerHTML = recent.map((msg) => {
+                const isPrompt = msg.type === 'prompt';
+                return `
+                    <div class="p-2.5 rounded-xl border text-xs ${isPrompt ? 'bg-amber-950/40 border-amber-500/40 text-amber-200' : 'bg-slate-950/80 border-slate-800 text-slate-200'}">
+                        <div class="flex items-center justify-between gap-2 mb-0.5">
+                            <span class="font-bold ${isPrompt ? 'text-amber-300' : 'text-cyan-300'}">${msg.senderName || 'Thành viên'} <span class="text-slate-400 font-normal">(${msg.senderClass || currentRoomCode})</span></span>
+                            <span class="text-[10px] text-slate-500">${isPrompt ? 'Thông báo lớp' : 'Tương tác'}</span>
+                        </div>
+                        <div class="break-words">${msg.text || ''}</div>
+                    </div>
+                `;
+            }).join('');
+            feedEl.scrollTop = feedEl.scrollHeight;
+        }
+
+        function renderLiveLeaderboard(entries) {
+            const listEl = document.getElementById('liveLeaderboardList');
+            const countEl = document.getElementById('liveParticipantsCount');
+            const bannerPromptEl = document.getElementById('livePromptBannerText');
+            if (bannerPromptEl) {
+                bannerPromptEl.textContent = activeTeacherPrompt;
+            }
+            if (!listEl) return;
+
+            const sorted = [...entries].sort((a, b) => {
+                if ((b.score || 0) !== (a.score || 0)) return (b.score || 0) - (a.score || 0);
+                return (b.updatedAt || 0) - (a.updatedAt || 0);
+            });
+
+            if (countEl) {
+                countEl.textContent = `${sorted.length} học sinh`;
+            }
+
+            if (sorted.length === 0) {
+                listEl.innerHTML = `<div class="text-xs text-slate-400 text-center py-4">Chưa có học sinh nào tham gia trong phòng <strong class="text-cyan-300">${currentRoomCode}</strong>. Nhập họ tên và bắt đầu làm bài để cập nhật trực tiếp!</div>`;
+                return;
+            }
+
+            listEl.innerHTML = sorted.map((item, idx) => {
+                const rankIcon = idx === 0 ? '🥇' : (idx === 1 ? '🥈' : (idx === 2 ? '🥉' : `#${idx + 1}`));
+                const statusText = item.finished
+                    ? `Hoàn thành • ${Number(item.score || 0).toFixed(1).replace(/\.0$/, '')}/10đ (${item.correctCount}/20 câu)`
+                    : `Đang làm câu ${item.currentQuestion || 1}/20 • ${Number(item.score || 0).toFixed(1).replace(/\.0$/, '')}/10đ`;
+                const reaction = item.reaction ? `<span class="ml-1.5 text-base">${item.reaction}</span>` : '';
+
+                return `
+                    <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs sm:text-sm">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <span class="font-black text-amber-300 w-7 text-center flex-shrink-0">${rankIcon}</span>
+                            <div class="min-w-0">
+                                <div class="font-bold text-white truncate">${item.studentName || 'Học sinh'}${reaction}</div>
+                                <div class="text-[11px] text-slate-400 truncate">Lớp ${item.studentClass || '---'} • ${statusText}</div>
+                            </div>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-lg font-black flex-shrink-0 ${item.finished ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'}">
+                            ${Number(item.score || 0).toFixed(1).replace(/\.0$/, '')}đ
+                        </span>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function setupBroadcastChannel(roomCode) {
+            if (broadcastChannel) {
+                broadcastChannel.close();
+                broadcastChannel = null;
+            }
+            if (typeof BroadcastChannel !== 'undefined') {
+                broadcastChannel = new BroadcastChannel(`css_quiz_live_${roomCode}`);
+                broadcastChannel.onmessage = (event) => {
+                    const data = event.data || {};
+                    if (data.kind === 'participant' && data.record) {
+                        window.__localLiveRooms = window.__localLiveRooms || {};
+                        window.__localLiveRooms[roomCode] = window.__localLiveRooms[roomCode] || {};
+                        window.__localLiveRooms[roomCode][data.record.id] = data.record;
+                        renderLiveLeaderboard(getLocalRoomEntries(roomCode));
+                    } else if (data.kind === 'message' && data.message) {
+                        const msgs = getLocalRoomMessages(roomCode);
+                        if (!msgs.some((m) => m.id === data.message.id)) {
+                            msgs.push(data.message);
+                            if (data.message.type === 'prompt' && data.message.text) {
+                                activeTeacherPrompt = data.message.text;
+                            }
+                            renderLiveFeed(msgs);
+                            renderLiveLeaderboard(getLocalRoomEntries(roomCode));
+                        }
+                    }
+                };
+            }
+        }
+
+        async function initLiveBackend() {
+            try {
+                if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                    const firebaseConfig = JSON.parse(__firebase_config);
+                    const app = initializeApp(firebaseConfig);
+                    auth = getAuth(app);
+                    db = getFirestore(app);
+
+                    if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                        await signInWithCustomToken(auth, __initial_auth_token);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    currentUser = auth.currentUser;
+                    updateSyncStatusBadge('online', 'Đang kết nối trực tuyến');
+                } else {
+                    updateSyncStatusBadge('local', 'Tương tác trực tiếp trên trình duyệt');
+                }
+            } catch (err) {
+                console.warn('Live cloud init fallback:', err);
+                updateSyncStatusBadge('local', 'Tương tác trực tiếp trên trình duyệt');
+            }
+            subscribeToRoom(currentRoomCode);
+        }
+
+        function subscribeToRoom(roomCode) {
+            const cleanRoom = normalizeRoomCode(roomCode);
+            currentRoomCode = cleanRoom;
+            setupBroadcastChannel(cleanRoom);
+
+            if (unsubscribeRoom) {
+                unsubscribeRoom();
+                unsubscribeRoom = null;
+            }
+            if (unsubscribeFeed) {
+                unsubscribeFeed();
+                unsubscribeFeed = null;
+            }
+
+            renderLiveLeaderboard(getLocalRoomEntries(cleanRoom));
+            renderLiveFeed(getLocalRoomMessages(cleanRoom));
+
+            if (db && currentUser) {
+                const roomCol = collection(db, 'artifacts', appId, 'public', 'data', `live_room_${cleanRoom}`);
+                unsubscribeRoom = onSnapshot(
+                    roomCol,
+                    (snapshot) => {
+                        const rows = [];
+                        snapshot.forEach((docSnap) => rows.push(docSnap.data()));
+                        renderLiveLeaderboard(rows);
+                    },
+                    (err) => {
+                        console.warn('Room listener fallback:', err);
+                        renderLiveLeaderboard(getLocalRoomEntries(cleanRoom));
+                    }
+                );
+
+                const feedCol = collection(db, 'artifacts', appId, 'public', 'data', `live_feed_${cleanRoom}`);
+                unsubscribeFeed = onSnapshot(
+                    feedCol,
+                    (snapshot) => {
+                        const msgs = [];
+                        snapshot.forEach((docSnap) => msgs.push(docSnap.data()));
+                        const latestPrompt = [...msgs]
+                            .filter((m) => m.type === 'prompt')
+                            .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+                        if (latestPrompt && latestPrompt.text) {
+                            activeTeacherPrompt = latestPrompt.text;
+                        }
+                        renderLiveFeed(msgs);
+                        renderLiveLeaderboard(getLocalRoomEntries(cleanRoom));
+                    },
+                    (err) => {
+                        console.warn('Feed listener fallback:', err);
+                        renderLiveFeed(getLocalRoomMessages(cleanRoom));
+                    }
+                );
+            }
+        }
+
+        async function publishStudentLiveProgress(payload) {
+            const cleanRoom = normalizeRoomCode(currentRoomCode);
+            const participantId = currentUser?.uid || window.__sessionStudentId || (window.__sessionStudentId = 'sv_' + Math.random().toString(36).slice(2, 10));
+            const record = {
+                id: participantId,
+                roomCode: cleanRoom,
+                studentName: payload.studentName || 'Học sinh',
+                studentClass: payload.studentClass || '---',
+                currentQuestion: payload.currentQuestion || 1,
+                correctCount: payload.correctCount || 0,
+                score: payload.score || 0,
+                finished: Boolean(payload.finished),
+                reaction: payload.reaction || '',
+                updatedAt: Date.now()
+            };
+
+            window.__localLiveRooms = window.__localLiveRooms || {};
+            window.__localLiveRooms[cleanRoom] = window.__localLiveRooms[cleanRoom] || {};
+            window.__localLiveRooms[cleanRoom][participantId] = record;
+            renderLiveLeaderboard(getLocalRoomEntries(cleanRoom));
+
+            if (broadcastChannel) {
+                broadcastChannel.postMessage({ kind: 'participant', record });
+            }
+
+            if (db && currentUser) {
+                try {
+                    const docRef = doc(db, 'artifacts', appId, 'public', 'data', `live_room_${cleanRoom}`, participantId);
+                    await setDoc(docRef, record, { merge: true });
+                } catch (err) {
+                    console.warn('Failed to push live progress:', err);
+                }
+            }
+        }
+
+        async function publishLiveMessage(text, type = 'chat', senderInfo = {}) {
+            const cleanText = String(text || '').trim();
+            if (!cleanText) return;
+            const cleanRoom = normalizeRoomCode(currentRoomCode);
+            const msgId = 'msg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+            const message = {
+                id: msgId,
+                roomCode: cleanRoom,
+                type: type,
+                text: cleanText,
+                senderName: senderInfo.studentName || 'Học sinh',
+                senderClass: senderInfo.studentClass || cleanRoom,
+                createdAt: Date.now()
+            };
+
+            const msgs = getLocalRoomMessages(cleanRoom);
+            msgs.push(message);
+            if (type === 'prompt') {
+                activeTeacherPrompt = cleanText;
+            }
+            renderLiveFeed(msgs);
+            renderLiveLeaderboard(getLocalRoomEntries(cleanRoom));
+
+            if (broadcastChannel) {
+                broadcastChannel.postMessage({ kind: 'message', message });
+            }
+
+            if (db && currentUser) {
+                try {
+                    const msgRef = doc(db, 'artifacts', appId, 'public', 'data', `live_feed_${cleanRoom}`, msgId);
+                    await setDoc(msgRef, message, { merge: true });
+                } catch (err) {
+                    console.warn('Failed to push live message:', err);
+                }
+            }
+        }
+
+        window.liveQuizBridge = {
+            setRoomCode: (code) => {
+                subscribeToRoom(code);
+            },
+            getRoomCode: () => currentRoomCode,
+            publishProgress: publishStudentLiveProgress,
+            publishMessage: publishLiveMessage,
+            openBoardModal: () => {
+                renderLiveLeaderboard(getLocalRoomEntries(currentRoomCode));
+                renderLiveFeed(getLocalRoomMessages(currentRoomCode));
+                const modal = document.getElementById('liveBoardModal');
+                if (modal) modal.classList.remove('hidden');
+            },
+            closeBoardModal: () => {
+                const modal = document.getElementById('liveBoardModal');
+                if (modal) modal.classList.add('hidden');
+            }
+        };
+
+        window.addEventListener('DOMContentLoaded', () => {
+            initLiveBackend();
+        });
+    </script>
+</head>
+<body class="min-h-screen min-h-[100dvh] bg-gradient-to-br from-slate-950 via-blue-950 to-slate-900 text-slate-100 flex flex-col justify-between selection:bg-cyan-500 selection:text-white">
+    <!-- Header bar -->
+    <header class="relative z-10 w-full bg-slate-900/80 backdrop-blur-md border-b border-blue-800/50 px-3 sm:px-8 py-3 sm:py-4 flex flex-wrap items-center justify-between gap-2 sm:gap-3">
+        <div class="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+            <div class="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-400 flex items-center justify-center shadow-lg shadow-cyan-500/25 font-black text-white text-base sm:text-xl flex-shrink-0">
+                CSS
+            </div>
+            <div class="min-w-0">
+                <h1 class="text-sm sm:text-xl font-extrabold tracking-wide text-white uppercase truncate">Trắc Nghiệm CSS (20 câu)</h1>
+                <p class="text-[11px] sm:text-sm text-cyan-300 font-medium truncate">20 câu hỏi • 20 giây / câu • 0.5đ / câu (Tối đa 10đ)</p>
+            </div>
+        </div>
+
+        <div id="headerStudentBadge" class="hidden items-center gap-2 sm:gap-3 bg-blue-950/90 border border-cyan-500/40 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs sm:text-base shadow-inner max-w-full">
+            <span class="text-cyan-300 truncate">👤 <strong id="headerName" class="text-white">---</strong></span>
+            <span class="text-blue-700">|</span>
+            <span class="text-cyan-300 flex-shrink-0">Lớp: <strong id="headerClass" class="text-amber-300">---</strong></span>
+        </div>
+
+        <div class="flex items-center gap-2 sm:gap-3 ml-auto">
+            <!-- Nút xem bảng xếp hạng & tương tác trực tuyến của lớp -->
+            <button
+                type="button"
+                onclick="window.liveQuizBridge && window.liveQuizBridge.openBoardModal()"
+                class="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-400/40 text-emerald-200 text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Xem bảng tương tác và xếp hạng trực tuyến"
+            >
+                <span class="w-2 h-2 rounded-full bg-emerald-400 live-dot"></span>
+                <span>Bảng Trực Tuyến</span>
+            </button>
+
+            <!-- Nút mở nhanh Link & Mã QR để chia sẻ cho học sinh -->
+            <button
+                type="button"
+                onclick="toggleShareModal(true)"
+                class="px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-400/40 text-cyan-200 text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                title="Hiển thị Link và Mã QR cho học sinh vào thi"
+            >
+                <span>📱</span>
+                <span>Link / QR Thi</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Hộp thoại Link & Mã QR chia sẻ nhanh cho học sinh -->
+    <div id="shareQuizModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="w-full max-w-md bg-slate-900 border border-cyan-400/40 rounded-3xl p-5 sm:p-6 shadow-2xl text-center">
+            <div class="flex items-center justify-between gap-2 mb-3">
+                <h3 class="text-lg font-extrabold text-white">Chia Sẻ Link & Mã QR Vào Thi</h3>
+                <button type="button" onclick="toggleShareModal(false)" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer">✕</button>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-300 mb-4">Học sinh trên máy tính hoặc điện thoại có thể mở link hoặc quét mã QR dưới đây.</p>
+            <div class="bg-white p-4 rounded-2xl inline-flex items-center justify-center mb-4">
+                <div id="miniQrCanvas" class="w-44 h-44 flex items-center justify-center"></div>
+            </div>
+            <div class="flex gap-2 mb-2">
+                <input
+                    type="text"
+                    id="shareUrlInput"
+                    value="https://trungkienqb-ship-it.github.io/Trac-Nghiem-CSS/"
+                    class="flex-grow px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white text-xs"
+                >
+                <button
+                    type="button"
+                    onclick="copyCurrentQuizUrl()"
+                    class="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs cursor-pointer flex-shrink-0"
+                >
+                    Sao chép
+                </button>
+            </div>
+            <div id="shareCopyMsg" class="hidden text-xs font-bold text-emerald-400 mt-1"></div>
+        </div>
+    </div>
+
+    <!-- Hộp thoại Bảng Xếp Hạng & Tương Tác Trực Tuyến -->
+    <div id="liveBoardModal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="w-full max-w-xl bg-slate-900 border border-emerald-400/40 rounded-3xl p-5 sm:p-6 shadow-2xl max-h-[90dvh] overflow-y-auto">
+            <div class="flex items-center justify-between gap-2 mb-3">
+                <div class="flex items-center gap-2">
+                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 live-dot"></span>
+                    <h3 class="text-lg font-extrabold text-white">Tương Tác & Xếp Hạng Trực Tuyến</h3>
+                </div>
+                <button type="button" onclick="window.liveQuizBridge && window.liveQuizBridge.closeBoardModal()" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer">✕</button>
+            </div>
+
+            <!-- Khung chủ đề / câu hỏi gợi mở tương tác trực tiếp của lớp -->
+            <div class="mb-3 p-3 rounded-2xl bg-amber-950/35 border border-amber-400/35">
+                <div class="text-[11px] font-bold uppercase tracking-wider text-amber-300 mb-1">Chủ đề / Gợi ý tương tác trực tuyến</div>
+                <div id="livePromptBannerText" class="text-xs sm:text-sm font-semibold text-amber-100 mb-2">Thử thách CSS: Chọn đáp án chính xác trước khi hết 20 giây!</div>
+                <div class="flex gap-2">
+                    <input
+                        type="text"
+                        id="teacherPromptInput"
+                        placeholder="Đặt câu hỏi hoặc thông báo nhanh cho cả lớp..."
+                        class="flex-grow px-3 py-1.5 rounded-xl bg-slate-950 border border-amber-500/30 focus:border-amber-400 focus:outline-none text-white text-xs"
+                    >
+                    <button
+                        type="button"
+                        onclick="publishClassPrompt()"
+                        class="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs cursor-pointer flex-shrink-0"
+                    >
+                        Phát chủ đề
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <div id="liveSyncBadge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/35 text-cyan-200 text-xs font-bold">
+                    <span id="liveSyncLabel">Tương tác trực tiếp trên trình duyệt</span>
+                </div>
+                <span id="liveParticipantsCount" class="text-xs font-bold text-amber-300">0 học sinh</span>
+            </div>
+
+            <div class="flex gap-2 mb-4">
+                <input
+                    type="text"
+                    id="roomCodeInput"
+                    value="PHONG-CSS"
+                    oninput="handleRoomCodeChange(this.value)"
+                    placeholder="Mã phòng (VD: 12A1-CSS)"
+                    class="flex-grow px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-white text-xs sm:text-sm font-bold uppercase"
+                >
+            </div>
+
+            <div class="text-xs font-bold uppercase tracking-wider text-cyan-300 mb-2">Bảng tiến độ & điểm số học sinh</div>
+            <div id="liveLeaderboardList" class="max-h-48 overflow-y-auto space-y-2 pr-1 mb-4"></div>
+
+            <div class="text-xs font-bold uppercase tracking-wider text-emerald-300 mb-2">Thảo luận & phản hồi trực tiếp trong phòng</div>
+            <div id="liveInteractionFeed" class="max-h-40 overflow-y-auto space-y-2 pr-1 mb-3"></div>
+
+            <div class="flex gap-2">
+                <input
+                    type="text"
+                    id="liveChatInput"
+                    onkeydown="if(event.key==='Enter'){event.preventDefault();sendLiveChatMessage();}"
+                    placeholder="Gửi lời nhắn hoặc đáp án trao đổi với lớp..."
+                    class="flex-grow px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-cyan-400 focus:outline-none text-white text-xs sm:text-sm"
+                >
+                <button
+                    type="button"
+                    onclick="sendLiveChatMessage()"
+                    class="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs sm:text-sm cursor-pointer flex-shrink-0"
+                >
+                    Gửi
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Content Container -->
+    <main class="relative z-10 flex-grow flex items-center justify-center p-3 sm:p-6 lg:p-10 w-full">
+        <!-- SLIDE 1: NHẬP HỌ TÊN VÀ LỚP -->
+        <section id="slideLogin" class="slide-animate quiz-card-shell w-full max-w-2xl rounded-2xl sm:rounded-3xl p-5 sm:p-10">
+            <div class="text-center mb-7">
+                <span class="inline-block px-4 py-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-xs sm:text-sm font-bold tracking-wider uppercase mb-3">
+                    Luyện Tập
+                </span>
+                <h2 class="text-2xl sm:text-4xl font-black text-white leading-tight mb-2">
+                    Trắc Nghiệm <span class="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400">CSS (20 Câu)</span>
+                </h2>
+                <p class="text-sm sm:text-base text-slate-300">
+                    Nhập <strong>Họ và tên</strong> cùng <strong>Lớp</strong> để bắt đầu làm bài (mỗi câu 20 giây, 0,5 điểm/câu).
+                </p>
+            </div>
+
+            <div id="loginError" class="hidden mb-5 p-3.5 rounded-2xl bg-rose-500/20 border border-rose-500/50 text-rose-200 text-sm font-semibold flex items-center gap-2.5">
+                <span>⚠️</span>
+                <span id="loginErrorText">Vui lòng nhập đầy đủ Họ và tên và Lớp!</span>
+            </div>
+
+            <form id="loginForm" onsubmit="handleStart(event)" class="space-y-5">
+                <div>
+                    <label for="inputFullName" class="block text-sm sm:text-base font-bold text-cyan-200 mb-2">Họ và tên học sinh *</label>
+                    <input
+                        type="text"
+                        id="inputFullName"
+                        placeholder="Ví dụ: Trần Minh Khang"
+                        class="w-full px-4 py-3.5 rounded-2xl bg-slate-950/80 border-2 border-slate-700 focus:border-cyan-400 focus:outline-none text-white text-base sm:text-lg placeholder:text-slate-500 transition-all"
+                        autocomplete="off"
+                    >
+                </div>
+
+                <div>
+                    <label for="inputClass" class="block text-base sm:text-lg font-bold text-cyan-200 mb-2">Lớp *</label>
+                    <input
+                        type="text"
+                        id="inputClass"
+                        placeholder="Ví dụ: 12A1"
+                        class="w-full px-5 py-4 rounded-2xl bg-slate-950/80 border-2 border-slate-700 focus:border-cyan-400 focus:outline-none text-white text-lg sm:text-xl placeholder:text-slate-500 transition-all"
+                        autocomplete="off"
+                    >
+                </div>
+
+                <div>
+                    <label for="inputRoomJoin" class="block text-sm sm:text-base font-bold text-emerald-300 mb-2">Mã phòng thi trực tuyến (tùy chọn)</label>
+                    <input
+                        type="text"
+                        id="inputRoomJoin"
+                        value="PHONG-CSS"
+                        oninput="syncRoomInputs(this.value)"
+                        placeholder="Ví dụ: PHONG-CSS hoặc 12A1"
+                        class="w-full px-4 py-3 rounded-2xl bg-slate-950/80 border-2 border-slate-800 focus:border-emerald-400 focus:outline-none text-emerald-200 text-base font-bold uppercase placeholder:text-slate-600 transition-all"
+                        autocomplete="off"
+                    >
+                </div>
+
+                <div class="grid grid-cols-3 gap-2.5 sm:gap-3 pt-1">
+                    <div class="bg-blue-950/60 border border-blue-800/60 rounded-2xl p-3 text-center">
+                        <div class="text-lg sm:text-xl font-black text-cyan-400">20 câu</div>
+                        <div class="text-[11px] sm:text-xs text-slate-300">Không trùng lặp</div>
+                    </div>
+                    <div class="bg-blue-950/60 border border-blue-800/60 rounded-2xl p-3 text-center">
+                        <div class="text-lg sm:text-xl font-black text-amber-400">20 giây</div>
+                        <div class="text-[11px] sm:text-xs text-slate-300">Tự chuyển slide</div>
+                    </div>
+                    <div class="bg-blue-950/60 border border-blue-800/60 rounded-2xl p-3 text-center">
+                        <div class="text-lg sm:text-xl font-black text-emerald-400">10 điểm</div>
+                        <div class="text-[11px] sm:text-xs text-slate-300">0,5đ / câu đúng</div>
+                    </div>
+                </div>
+
+                <button
+                    type="submit"
+                    class="w-full py-4 sm:py-5 rounded-2xl bg-gradient-to-r from-cyan-500 via-blue-500 to-indigo-500 hover:from-cyan-400 hover:via-blue-400 hover:to-indigo-400 text-white font-black text-lg sm:text-xl tracking-wide shadow-xl shadow-cyan-500/25 transition-all cursor-pointer"
+                >
+                    BẮT ĐẦU LÀM BÀI →
+                </button>
+            </form>
+        </section>
+
+        <!-- SLIDE 2: CÂU HỎI TRẮC NGHIỆM (20 CÂU, 20 GIÂY / CÂU) -->
+        <section id="slideQuiz" class="hidden quiz-card-shell w-full max-w-5xl rounded-2xl sm:rounded-3xl p-4 sm:p-8 lg:p-10">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div class="flex items-center gap-2 sm:gap-3">
+                    <span class="px-3.5 py-1.5 rounded-xl bg-blue-600/30 border border-blue-400/40 text-cyan-200 font-extrabold text-sm sm:text-lg">
+                        Câu <span id="qNumber">1</span> / 20
+                    </span>
+                    <span class="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold text-xs sm:text-base">
+                        Điểm: <span id="liveScore">0</span> / 10
+                    </span>
+                </div>
+
+                <div id="timerBox" class="flex items-center gap-2 px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-950 border-2 border-cyan-500/50">
+                    <span>⏱️</span>
+                    <span id="timerText" class="font-mono font-black text-lg sm:text-2xl text-cyan-300 min-w-[2.6rem] text-center">20s</span>
+                </div>
+            </div>
+
+            <div class="w-full h-3 bg-slate-950 rounded-full overflow-hidden border border-slate-800 mb-5 sm:mb-6">
+                <div id="progressBar" class="h-full bg-gradient-to-r from-cyan-400 via-blue-500 to-indigo-400 w-full transition-all duration-1000 linear"></div>
+            </div>
+
+            <div class="bg-slate-950/70 border border-blue-800/50 rounded-2xl p-4 sm:p-6 mb-5 sm:mb-6 min-h-[5rem] flex items-center">
+                <h2 id="questionTitle" class="text-lg sm:text-2xl font-extrabold text-white leading-snug w-full">
+                    Đang tải câu hỏi...
+                </h2>
+            </div>
+
+            <div id="optionsGrid" class="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 mb-5"></div>
+
+            <!-- Thanh trạng thái phản hồi + nút Câu tiếp theo -->
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 pt-4 sm:pt-5 border-t border-slate-800 min-h-[3.5rem] sm:min-h-[4rem]">
+                <div id="statusFeedback" class="text-base sm:text-xl font-bold flex items-center gap-2.5 opacity-0 transition-opacity duration-300">
+                    <!-- Hiển thị kết quả đúng/sai tại đây -->
+                </div>
+
+                <!-- Thanh tương tác nhanh của học sinh trong lúc thi -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <span class="text-xs text-slate-400 font-semibold">Gửi tín hiệu lớp:</span>
+                    <button type="button" onclick="sendStudentReaction('🙋')" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm cursor-pointer transition-transform active:scale-95" title="Giơ tay / Cần hỗ trợ">🙋</button>
+                    <button type="button" onclick="sendStudentReaction('🔥')" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm cursor-pointer transition-transform active:scale-95" title="Tự tin">🔥</button>
+                    <button type="button" onclick="sendStudentReaction('🤔')" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sm cursor-pointer transition-transform active:scale-95" title="Đang suy nghĩ">🤔</button>
+                </div>
+
+                <button
+                    type="button"
+                    id="btnNext"
+                    onclick="goToNextSlide()"
+                    class="hidden w-full sm:w-auto justify-center px-6 py-3 rounded-2xl bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-400 hover:to-cyan-400 text-white font-extrabold text-base sm:text-lg shadow-lg shadow-cyan-500/25 transition-all items-center gap-2 cursor-pointer"
+                >
+                    <span id="btnNextText">Câu tiếp theo</span>
+                    <span>→</span>
+                </button>
+            </div>
+        </section>
+
+        <!-- SLIDE 3: KẾT QUẢ CUỐI CÙNG (0.5 ĐIỂM / CÂU, TỐI ĐA 10 ĐIỂM) -->
+        <section id="slideResult" class="hidden quiz-card-shell w-full max-w-4xl rounded-2xl sm:rounded-3xl p-4 sm:p-8 lg:p-10">
+            <div class="text-center mb-7">
+                <div class="w-16 h-16 sm:w-20 sm:h-20 mx-auto mb-3 rounded-3xl bg-gradient-to-tr from-amber-400 to-yellow-300 flex items-center justify-center text-3xl sm:text-4xl shadow-xl">
+                    🏆
+                </div>
+                <h2 class="text-2xl sm:text-4xl font-black text-white uppercase mb-1">Kết Quả Bài Làm</h2>
+                <p class="text-base sm:text-lg text-cyan-200">
+                    Thí sinh: <strong id="resName" class="text-white">---</strong> • Lớp: <strong id="resClass" class="text-amber-300">---</strong>
+                </p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4 mb-7">
+                <div class="bg-slate-950/80 border border-blue-800/60 rounded-2xl p-4 text-center">
+                    <div class="text-xs font-bold text-slate-400 uppercase mb-1">Số câu đúng</div>
+                    <div class="text-2xl sm:text-3xl font-black text-cyan-400"><span id="resCorrectCount">0</span> / 20</div>
+                </div>
+                <div class="bg-slate-950/80 border border-emerald-500/40 rounded-2xl p-4 text-center">
+                    <div class="text-xs font-bold text-slate-400 uppercase mb-1">Tổng điểm</div>
+                    <div class="text-2xl sm:text-3xl font-black text-emerald-400"><span id="resTotalScore">0</span> / 10</div>
+                    <div class="text-[11px] text-emerald-300/80 mt-0.5">0,5 điểm / câu đúng</div>
+                </div>
+                <div class="bg-slate-950/80 border border-amber-500/40 rounded-2xl p-4 text-center flex flex-col justify-center">
+                    <div class="text-xs font-bold text-slate-400 uppercase mb-1.5">Xếp loại</div>
+                    <div id="resRankBadge" class="inline-block mx-auto px-3.5 py-1 rounded-xl text-base font-black border">---</div>
+                </div>
+            </div>
+
+            <div class="mb-7">
+                <h3 class="text-base sm:text-lg font-bold text-white mb-3 flex items-center gap-2">
+                    <span>📋</span>
+                    <span>Xem lại chi tiết 20 câu hỏi</span>
+                </h3>
+                <div class="overflow-x-auto max-h-80 overflow-y-auto rounded-2xl border border-slate-700/80">
+                    <table class="w-full text-left border-collapse">
+                        <thead class="bg-slate-800/90 text-cyan-300 text-xs uppercase tracking-wider sticky top-0 z-10">
+                            <tr>
+                                <th class="p-3">Câu hỏi</th>
+                                <th class="p-3">Bạn đã chọn</th>
+                                <th class="p-3">Đáp án đúng</th>
+                                <th class="p-3 text-center">Điểm</th>
+                            </tr>
+                        </thead>
+                        <tbody id="reviewTableBody" class="divide-y divide-slate-800 bg-slate-950/60 text-xs sm:text-sm"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="text-center">
+                <button
+                    type="button"
+                    onclick="restartQuiz()"
+                    class="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black text-base sm:text-lg shadow-lg cursor-pointer"
+                >
+                    Làm lại bài thi
+                </button>
+            </div>
+        </section>
+    </main>
+
+    <footer class="relative z-10 w-full py-3 px-4 text-center text-xs text-slate-400 border-t border-blue-900/40 bg-slate-950/70">
+        Trắc Nghiệm CSS (20 câu) • Tương tác trực tuyến trên máy tính & điện thoại
+    </footer>
+
+    <script>
+        const QUESTION_TIME = 20;
+        const LETTERS = ['A', 'B', 'C', 'D'];
+
+        const quizQuestions = [
+            {
+                q: "Từ viết tắt CSS là cụm từ tiếng Anh nào sau đây?",
+                options: ["Computer Style Sheets", "Cascading Style Sheets", "Creative Style System", "Colorful Style Sheets"],
+                correct: 1
+            },
+            {
+                q: "Khi thiết lập CSS trong (Internal CSS), các mẫu định dạng CSS được đặt trong cặp thẻ nào của tệp HTML?",
+                options: ["<title></title>", "<style></style>", "<body></body>", "<meta></meta>"],
+                correct: 1
+            },
+            {
+                q: "Cấu trúc tổng quát của một mẫu định dạng CSS bao gồm hai phần nào?",
+                options: ["Thẻ mở và thẻ đóng", "Bộ chọn (selector) và vùng mô tả (declaration block)", "Tên tệp và đường dẫn URL", "Phần đầu (head) và phần thân (body)"],
+                correct: 1
+            },
+            {
+                q: "Vùng mô tả (declaration block) của một mẫu định dạng CSS có cú pháp chuẩn như thế nào?",
+                options: ["{thuộc tính=giá trị;}", "{thuộc tính: giá trị,}", "{thuộc tính: giá trị;}", "{thuộc tính-giá trị,}"],
+                correct: 2
+            },
+            {
+                q: "Phương án nào sau đây KHÔNG PHẢI là một cách thiết lập CSS?",
+                options: ["CSS ngoại tuyến", "CSS ngoài (External CSS)", "CSS trong (Internal CSS)", "CSS nội tuyến (Inline CSS)"],
+                correct: 0
+            },
+            {
+                q: "Mẫu định dạng CSS căn lề giữa cho tất cả các thẻ h1 là phương án nào sau đây?",
+                options: ["h1 {text-index: center;}", "h1 {text-position: center;}", "h1 {text-indent: center;}", "h1 {text-align: center;}"],
+                correct: 3
+            },
+            {
+                q: "Mẫu định dạng CSS gồm hai quy định: chữ màu nâu (brown) và cỡ chữ 12px cho tất cả các thẻ p là:",
+                options: ["p {font-color: brown; font-size: 12px;}", "p {color: brown; text-size: 12px;}", "p {color: brown; font-size: 12px;}", "p {text-color: brown; font-size: 12px;}"],
+                correct: 2
+            },
+            {
+                q: "Nếu muốn thiết lập mẫu định dạng CSS để áp dụng đồng thời cho NHIỀU TRANG WEB, ta nên dùng cách nào?",
+                options: ["CSS nội tuyến (Inline CSS) trong từng thẻ", "CSS trong (Internal CSS) ở một trang", "CSS ngoài (External CSS) trong tệp .css và kết nối vào các trang web", "Không thể áp dụng một mẫu CSS cho nhiều trang web"],
+                correct: 2
+            },
+            {
+                q: "Để kết nối tệp HTML với tệp định dạng CSS ngoài có tên \"styles.css\", ta có thể đặt câu lệnh nào trong phần <head>?",
+                options: ["<link href=\"styles.css\" rel=\"stylesheet\" type=\"text/css\">", "<a href=\"styles.css\">styles.css</a>", "<img src=\"styles.css\">", "<iframe src=\"styles.css\"></iframe>"],
+                correct: 0
+            },
+            {
+                q: "Khẳng định nào sau đây là ĐÚNG về ngôn ngữ CSS và HTML?",
+                options: ["Ngôn ngữ CSS chính là ngôn ngữ HTML", "CSS tách nội dung và định dạng thành hai việc độc lập", "Mẫu định dạng CSS bắt buộc chỉ viết trên 1 hàng", "Mỗi mẫu CSS chỉ áp dụng cho tối đa 1 thẻ HTML"],
+                correct: 1
+            },
+            {
+                q: "Trong tệp CSS, cặp kí hiệu nào được sử dụng để viết dòng chú thích (comment)?",
+                options: ["<!-- ... -->", "/* ... */", "// ...", "# ..."],
+                correct: 1
+            },
+            {
+                q: "[VẬN DỤNG] Nếu muốn tất cả các đoạn văn bản <p> có chữ màu xanh dương (blue), ta thiết lập mẫu CSS như thế nào?",
+                options: ["p {color: blue;}", "p {font-color: blue;}", "<p style='blue'>", "body {text: blue;}"],
+                correct: 0
+            },
+            {
+                q: "[VẬN DỤNG] Ý nghĩa của mẫu định dạng CSS: h1, h2, h3 {border: 2px solid red;} là gì?",
+                options: ["Chỉ thiết lập chữ màu đỏ cho thẻ h1", "Thiết lập đồng thời cho các phần tử h1, h2, h3 có khung viền nét liền, dày 2px, màu đỏ", "Tạo một bảng gồm 3 hàng có nền màu đỏ", "Báo lỗi cú pháp vì có dấu phẩy"],
+                correct: 1
+            },
+            {
+                q: "[VẬN DỤNG] Đoạn mã <h1 style=\"color: red; text-align: center;\">Lịch sử CSS</h1> dùng cách thiết lập CSS nào?",
+                options: ["CSS ngoài (External CSS)", "CSS trong (Internal CSS)", "CSS nội tuyến (Inline CSS)", "Không sử dụng CSS"],
+                correct: 2
+            },
+            {
+                q: "[VẬN DỤNG] Đoạn mã <style>@import \"styles.css\";</style> trong <head> sử dụng cách nào?",
+                options: ["Kết nối tệp CSS ngoài bằng @import đặt trong thẻ <style>", "CSS nội tuyến trên thẻ <body>", "Tạo siêu liên kết tải tệp styles.css", "Cú pháp bị lỗi"],
+                correct: 0
+            },
+            {
+                q: "Thuộc tính CSS nào dùng để thay đổi màu nền của một phần tử HTML?",
+                options: ["color", "background-color", "bg-style", "text-background"],
+                correct: 1
+            },
+            {
+                q: "Thuộc tính CSS nào quy định độ đậm nhạt của nét chữ?",
+                options: ["font-weight", "font-bold", "text-weight", "font-thickness"],
+                correct: 0
+            },
+            {
+                q: "Thuộc tính CSS nào tạo khoảng cách bên ngoài đường viền của phần tử?",
+                options: ["padding", "margin", "border-spacing", "gap"],
+                correct: 1
+            },
+            {
+                q: "Thuộc tính CSS nào tạo khoảng đệm bên trong giữa nội dung và đường viền của phần tử?",
+                options: ["margin", "padding", "outline", "inset"],
+                correct: 1
+            },
+            {
+                q: "Bộ chọn lớp (class selector) trong CSS bắt đầu bằng ký tự nào?",
+                options: ["Dấu thăng (#)", "Dấu chấm (.)", "Dấu sao (*)", "Dấu và (&)"],
+                correct: 1
+            }
+        ];
+
+        let studentName = '';
+        let studentClass = '';
+        let currentIndex = 0;
+        let correctCount = 0;
+        let timeLeft = QUESTION_TIME;
+        let timerInterval = null;
+        let autoNextTimeout = null;
+        let isAnswered = false;
+        let studentAnswers = [];
+        let currentStudentReaction = '';
+
+        function syncRoomInputs(val) {
+            const upper = String(val || 'PHONG-CSS')
+                .trim()
+                .toUpperCase()
+                .replace(/[^A-Z0-9_-]/g, '') || 'PHONG-CSS';
+            const roomJoinEl = document.getElementById('inputRoomJoin');
+            const roomBoardEl = document.getElementById('roomCodeInput');
+            if (roomJoinEl && roomJoinEl.value !== upper) roomJoinEl.value = upper;
+            if (roomBoardEl && roomBoardEl.value !== upper) roomBoardEl.value = upper;
+            if (window.liveQuizBridge && typeof window.liveQuizBridge.setRoomCode === 'function') {
+                window.liveQuizBridge.setRoomCode(upper);
+            }
+        }
+
+        function handleRoomCodeChange(val) {
+            syncRoomInputs(val);
+        }
+
+        function pushLiveState(finished = false) {
+            if (!window.liveQuizBridge || typeof window.liveQuizBridge.publishProgress !== 'function') return;
+            const scoreVal = Number((correctCount * 0.5).toFixed(1));
+            const qNum = finished
+                ? quizQuestions.length
+                : Math.min(currentIndex + 1, quizQuestions.length);
+
+            window.liveQuizBridge.publishProgress({
+                studentName: studentName || 'Học sinh',
+                studentClass: studentClass || '---',
+                currentQuestion: qNum,
+                correctCount: correctCount,
+                score: scoreVal,
+                finished: finished,
+                reaction: currentStudentReaction
+            });
+        }
+
+        function sendStudentReaction(emoji) {
+            currentStudentReaction = emoji;
+            pushLiveState(false);
+
+            const nameVal = studentName || 'Học sinh';
+            const classVal = studentClass || '---';
+            const qNum = Math.min(currentIndex + 1, quizQuestions.length);
+            if (window.liveQuizBridge && typeof window.liveQuizBridge.publishMessage === 'function') {
+                window.liveQuizBridge.publishMessage(
+                    `${emoji} ${nameVal} (${classVal}) gửi tín hiệu ở câu ${qNum}/${quizQuestions.length}`,
+                    'reaction',
+                    { studentName: nameVal, studentClass: classVal }
+                );
+            }
+
+            const feedback = document.getElementById('statusFeedback');
+            if (feedback && !isAnswered) {
+                feedback.className = 'text-sm sm:text-base font-bold flex items-center gap-2 text-cyan-300 opacity-100 transition-opacity duration-300';
+                feedback.innerHTML = `<span>${emoji}</span> <span>Đã gửi tín hiệu tới phòng thi trực tuyến!</span>`;
+            }
+        }
+
+        function sendLiveChatMessage() {
+            const input = document.getElementById('liveChatInput');
+            if (!input) return;
+            const text = input.value.trim();
+            if (!text) return;
+
+            const nameVal = studentName || document.getElementById('inputFullName')?.value.trim() || 'Học sinh';
+            const classVal = studentClass || document.getElementById('inputClass')?.value.trim() || '---';
+            if (window.liveQuizBridge && typeof window.liveQuizBridge.publishMessage === 'function') {
+                window.liveQuizBridge.publishMessage(text, 'chat', {
+                    studentName: nameVal,
+                    studentClass: classVal
+                });
+            }
+            input.value = '';
+        }
+
+        function publishClassPrompt() {
+            const input = document.getElementById('teacherPromptInput');
+            if (!input) return;
+            const text = input.value.trim();
+            if (!text) return;
+
+            const roomVal = window.liveQuizBridge && typeof window.liveQuizBridge.getRoomCode === 'function'
+                ? window.liveQuizBridge.getRoomCode()
+                : 'PHONG-CSS';
+            if (window.liveQuizBridge && typeof window.liveQuizBridge.publishMessage === 'function') {
+                window.liveQuizBridge.publishMessage(text, 'prompt', {
+                    studentName: 'Giáo viên / Điều phối',
+                    studentClass: roomVal
+                });
+            }
+            input.value = '';
+        }
+
+        function renderShareQrIfNeeded() {
+            const urlInput = document.getElementById('shareUrlInput');
+            const qrContainer = document.getElementById('miniQrCanvas');
+            if (!urlInput || !qrContainer || typeof QRCode === 'undefined') return;
+            const targetUrl = (urlInput.value || '').trim() || 'https://trungkienqb-ship-it.github.io/Trac-Nghiem-CSS/';
+            qrContainer.innerHTML = '';
+            new QRCode(qrContainer, {
+                text: targetUrl,
+                width: 160,
+                height: 160,
+                colorDark: '#0f172a',
+                colorLight: '#ffffff',
+                correctLevel: QRCode.CorrectLevel.M
+            });
+        }
+
+        function toggleShareModal(show) {
+            const modal = document.getElementById('shareQuizModal');
+            const copyMsg = document.getElementById('shareCopyMsg');
+            if (!modal) return;
+            if (show) {
+                if (copyMsg) copyMsg.classList.add('hidden');
+                modal.classList.remove('hidden');
+                renderShareQrIfNeeded();
+            } else {
+                modal.classList.add('hidden');
+            }
+        }
+
+        function copyCurrentQuizUrl() {
+            const input = document.getElementById('shareUrlInput');
+            const copyMsg = document.getElementById('shareCopyMsg');
+            if (!input) return;
+            const val = (input.value || '').trim();
+            if (!val) return;
+
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    navigator.clipboard.writeText(val).catch(() => {});
+                }
+                input.select();
+                input.setSelectionRange(0, val.length);
+                document.execCommand('copy');
+                if (copyMsg) {
+                    copyMsg.textContent = 'Đã sao chép đường link!';
+                    copyMsg.classList.remove('hidden');
+                }
+            } catch (err) {
+                if (copyMsg) {
+                    copyMsg.textContent = 'Hãy bôi đen link và nhấn Ctrl + C.';
+                    copyMsg.classList.remove('hidden');
+                }
+            }
+        }
+
+        function escapeHtml(text) {
+            return String(text)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function handleStart(event) {
+            event.preventDefault();
+            const nameInput = document.getElementById('inputFullName').value.trim();
+            const classInput = document.getElementById('inputClass').value.trim();
+            const roomInput = document.getElementById('inputRoomJoin').value.trim();
+            const errorBox = document.getElementById('loginError');
+            const errorText = document.getElementById('loginErrorText');
+
+            if (!nameInput || !classInput) {
+                errorText.textContent = 'Vui lòng nhập đầy đủ Họ và tên và Lớp trước khi bắt đầu!';
+                errorBox.classList.remove('hidden');
+                errorBox.classList.add('shake-animate');
+                setTimeout(() => errorBox.classList.remove('shake-animate'), 450);
+                return;
+            }
+
+            errorBox.classList.add('hidden');
+            studentName = nameInput;
+            studentClass = classInput;
+            if (roomInput) {
+                syncRoomInputs(roomInput);
+            }
+
+            document.getElementById('headerName').textContent = studentName;
+            document.getElementById('headerClass').textContent = studentClass;
+            document.getElementById('headerStudentBadge').classList.remove('hidden');
+            document.getElementById('headerStudentBadge').classList.add('flex');
+
+            currentIndex = 0;
+            correctCount = 0;
+            studentAnswers = [];
+
+            document.getElementById('slideLogin').classList.add('hidden');
+            document.getElementById('slideResult').classList.add('hidden');
+            document.getElementById('slideQuiz').classList.remove('hidden');
+
+            pushLiveState(false);
+            renderQuestionSlide();
+        }
+
+        function renderQuestionSlide() {
+            clearInterval(timerInterval);
+            clearTimeout(autoNextTimeout);
+            isAnswered = false;
+            timeLeft = QUESTION_TIME;
+
+            const q = quizQuestions[currentIndex];
+            const quizSection = document.getElementById('slideQuiz');
+            quizSection.classList.remove('slide-animate');
+            void quizSection.offsetWidth;
+            quizSection.classList.add('slide-animate');
+
+            document.getElementById('qNumber').textContent = currentIndex + 1;
+            document.getElementById('liveScore').textContent = (correctCount * 0.5).toFixed(1).replace(/\.0$/, '');
+            document.getElementById('questionTitle').textContent = `Câu ${currentIndex + 1}: ${q.q}`;
+
+            const feedback = document.getElementById('statusFeedback');
+            feedback.classList.add('opacity-0');
+            feedback.innerHTML = '';
+
+            const btnNext = document.getElementById('btnNext');
+            btnNext.classList.add('hidden');
+            btnNext.classList.remove('inline-flex');
+            document.getElementById('btnNextText').textContent =
+                currentIndex === quizQuestions.length - 1 ? 'Xem kết quả' : 'Câu tiếp theo';
+
+            const optionsGrid = document.getElementById('optionsGrid');
+            optionsGrid.innerHTML = '';
+
+            q.options.forEach((optText, idx) => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className =
+                    'option-pill-btn w-full text-left p-4 sm:p-5 rounded-2xl bg-slate-950/80 border-2 border-slate-700 ' +
+                    'hover:border-cyan-400 hover:bg-blue-950/70 flex items-center justify-between gap-3 cursor-pointer group min-h-[3.75rem]';
+
+                btn.innerHTML = `
+                    <div class="flex items-center gap-3 min-w-0">
+                        <span class="opt-letter w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-slate-800 border border-slate-600 text-cyan-300 font-black text-base sm:text-lg flex items-center justify-center flex-shrink-0 group-hover:bg-cyan-500 group-hover:text-slate-950 transition-colors">
+                            ${LETTERS[idx]}
+                        </span>
+                        <span class="opt-text text-sm sm:text-lg font-bold text-slate-100 leading-snug break-words">
+                            ${escapeHtml(optText)}
+                        </span>
+                    </div>
+                    <span class="opt-icon text-2xl font-black flex-shrink-0 hidden"></span>
+                `;
+
+                btn.addEventListener('click', () => handleSelectOption(idx));
+                optionsGrid.appendChild(btn);
+            });
+
+            updateTimerUI();
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                updateTimerUI();
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    handleTimeout();
+                }
+            }, 1000);
+        }
+
+        function updateTimerUI() {
+            const timerText = document.getElementById('timerText');
+            const timerBox = document.getElementById('timerBox');
+            const progressBar = document.getElementById('progressBar');
+
+            const safeLeft = Math.max(timeLeft, 0);
+            timerText.textContent = `${safeLeft}s`;
+            progressBar.style.width = `${(safeLeft / QUESTION_TIME) * 100}%`;
+
+            if (safeLeft <= 5) {
+                timerBox.className = 'flex items-center gap-2 px-3.5 py-1.5 sm:py-2 rounded-xl bg-rose-950/90 border-2 border-rose-500';
+                timerText.className = 'font-mono font-black text-lg sm:text-2xl text-rose-400 min-w-[2.6rem] text-center';
+            } else {
+                timerBox.className = 'flex items-center gap-2 px-3.5 py-1.5 sm:py-2 rounded-xl bg-slate-950 border-2 border-cyan-500/50';
+                timerText.className = 'font-mono font-black text-lg sm:text-2xl text-cyan-300 min-w-[2.6rem] text-center';
+            }
+        }
+
+        function markButtonCorrect(btn) {
+            btn.className =
+                'option-pill-btn w-full text-left p-4 sm:p-5 rounded-2xl bg-emerald-950/90 border-2 border-emerald-400 ' +
+                'flex items-center justify-between gap-3 shadow-lg shadow-emerald-900/40 min-h-[3.75rem]';
+            const letter = btn.querySelector('.opt-letter');
+            letter.className =
+                'opt-letter w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-emerald-500 border border-emerald-300 text-slate-950 font-black text-base sm:text-lg flex items-center justify-center flex-shrink-0';
+            const icon = btn.querySelector('.opt-icon');
+            icon.textContent = '✓';
+            icon.className = 'opt-icon text-2xl font-black text-emerald-400 flex-shrink-0 pop-animate';
+        }
+
+        function markButtonWrong(btn) {
+            btn.className =
+                'option-pill-btn w-full text-left p-4 sm:p-5 rounded-2xl bg-rose-950/90 border-2 border-rose-500 ' +
+                'flex items-center justify-between gap-3 shadow-lg shadow-rose-900/40 shake-animate min-h-[3.75rem]';
+            const letter = btn.querySelector('.opt-letter');
+            letter.className =
+                'opt-letter w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-rose-500 border border-rose-300 text-white font-black text-base sm:text-lg flex items-center justify-center flex-shrink-0';
+            const icon = btn.querySelector('.opt-icon');
+            icon.textContent = '✗';
+            icon.className = 'opt-icon text-2xl font-black text-rose-400 flex-shrink-0 pop-animate';
+        }
+
+        function handleSelectOption(selectedIndex) {
+            if (isAnswered) return;
+            isAnswered = true;
+            clearInterval(timerInterval);
+
+            const q = quizQuestions[currentIndex];
+            const isCorrect = selectedIndex === q.correct;
+            const buttons = document.getElementById('optionsGrid').children;
+            const feedback = document.getElementById('statusFeedback');
+
+            studentAnswers.push({
+                index: currentIndex + 1,
+                question: q.q,
+                selectedIndex: selectedIndex,
+                correctIndex: q.correct,
+                options: q.options,
+                isCorrect: isCorrect
+            });
+
+            for (let i = 0; i < buttons.length; i++) {
+                buttons[i].disabled = true;
+                buttons[i].classList.remove('cursor-pointer', 'hover:border-cyan-400', 'hover:bg-blue-950/70');
+                buttons[i].classList.add('cursor-default');
+            }
+
+            if (isCorrect) {
+                correctCount++;
+                markButtonCorrect(buttons[selectedIndex]);
+                document.getElementById('liveScore').textContent = (correctCount * 0.5).toFixed(1).replace(/\.0$/, '');
+
+                feedback.className = 'text-base sm:text-xl font-extrabold flex items-center gap-2.5 text-emerald-400 opacity-100 transition-opacity duration-300';
+                feedback.innerHTML = '<span class="text-2xl">✓</span> <span>Chính xác! +0,5 điểm</span>';
+            } else {
+                markButtonWrong(buttons[selectedIndex]);
+                markButtonCorrect(buttons[q.correct]);
+
+                feedback.className = 'text-base sm:text-xl font-extrabold flex items-center gap-2.5 text-rose-400 opacity-100 transition-opacity duration-300';
+                feedback.innerHTML = `<span class="text-2xl">✗</span> <span>Chưa đúng! Đáp án đúng là ${LETTERS[q.correct]}</span>`;
+            }
+
+            pushLiveState(false);
+            showNextButtonAndAutoAdvance(1500);
+        }
+
+        function handleTimeout() {
+            if (isAnswered) return;
+            isAnswered = true;
+
+            const q = quizQuestions[currentIndex];
+            const buttons = document.getElementById('optionsGrid').children;
+            const feedback = document.getElementById('statusFeedback');
+
+            studentAnswers.push({
+                index: currentIndex + 1,
+                question: q.q,
+                selectedIndex: -1,
+                correctIndex: q.correct,
+                options: q.options,
+                isCorrect: false
+            });
+
+            for (let i = 0; i < buttons.length; i++) {
+                buttons[i].disabled = true;
+                buttons[i].classList.remove('cursor-pointer', 'hover:border-cyan-400', 'hover:bg-blue-950/70');
+            }
+
+            markButtonCorrect(buttons[q.correct]);
+            feedback.className = 'text-base sm:text-xl font-extrabold flex items-center gap-2 text-amber-400 opacity-100 transition-opacity duration-300';
+            feedback.innerHTML = `<span>⏰</span> <span>Hết 20 giây! Đáp án đúng là ${LETTERS[q.correct]}</span>`;
+
+            pushLiveState(false);
+            showNextButtonAndAutoAdvance(1400);
+        }
+
+        function showNextButtonAndAutoAdvance(delayMs = 1500) {
+            const btnNext = document.getElementById('btnNext');
+            btnNext.classList.remove('hidden');
+            btnNext.classList.add('inline-flex');
+
+            clearTimeout(autoNextTimeout);
+            autoNextTimeout = setTimeout(() => {
+                goToNextSlide();
+            }, delayMs);
+        }
+
+        function goToNextSlide() {
+            clearInterval(timerInterval);
+            clearTimeout(autoNextTimeout);
+
+            currentIndex++;
+            if (currentIndex < quizQuestions.length) {
+                renderQuestionSlide();
+            } else {
+                showResultSlide();
+            }
+        }
+
+        function showResultSlide() {
+            clearInterval(timerInterval);
+            clearTimeout(autoNextTimeout);
+
+            document.getElementById('slideQuiz').classList.add('hidden');
+            const resultSlide = document.getElementById('slideResult');
+            resultSlide.classList.remove('hidden');
+            resultSlide.classList.remove('slide-animate');
+            void resultSlide.offsetWidth;
+            resultSlide.classList.add('slide-animate');
+
+            document.getElementById('resName').textContent = studentName;
+            document.getElementById('resClass').textContent = studentClass;
+            document.getElementById('resCorrectCount').textContent = correctCount;
+            const totalScore = Number((correctCount * 0.5).toFixed(1));
+            document.getElementById('resTotalScore').textContent = totalScore.toFixed(1).replace(/\.0$/, '');
+
+            pushLiveState(true);
+
+            const rankBadge = document.getElementById('resRankBadge');
+            if (totalScore >= 8.5) {
+                rankBadge.textContent = 'Xuất sắc';
+                rankBadge.className = 'inline-block mx-auto px-3.5 py-1 rounded-xl text-base font-black border bg-amber-500/20 border-amber-400 text-amber-300';
+            } else if (totalScore >= 7.0) {
+                rankBadge.textContent = 'Giỏi';
+                rankBadge.className = 'inline-block mx-auto px-3.5 py-1 rounded-xl text-base font-black border bg-emerald-500/20 border-emerald-400 text-emerald-300';
+            } else if (totalScore >= 5.0) {
+                rankBadge.textContent = 'Đạt';
+                rankBadge.className = 'inline-block mx-auto px-3.5 py-1 rounded-xl text-base font-black border bg-cyan-500/20 border-cyan-400 text-cyan-300';
+            } else {
+                rankBadge.textContent = 'Cần cố gắng';
+                rankBadge.className = 'inline-block mx-auto px-3.5 py-1 rounded-xl text-base font-black border bg-rose-500/20 border-rose-400 text-rose-300';
+            }
+
+            const tbody = document.getElementById('reviewTableBody');
+            tbody.innerHTML = '';
+
+            studentAnswers.forEach((item) => {
+                const tr = document.createElement('tr');
+                tr.className = item.isCorrect ? 'bg-emerald-950/20' : 'bg-rose-950/20';
+                const chosenText = item.selectedIndex >= 0
+                    ? `${LETTERS[item.selectedIndex]}. ${escapeHtml(item.options[item.selectedIndex])}`
+                    : '<span class="text-amber-400 italic">Hết giờ</span>';
+                const rightText = `${LETTERS[item.correctIndex]}. ${escapeHtml(item.options[item.correctIndex])}`;
+
+                tr.innerHTML = `
+                    <td class="p-3 text-slate-100 font-medium"><strong class="text-cyan-300">Câu ${item.index}:</strong> ${escapeHtml(item.question)}</td>
+                    <td class="p-3 font-semibold ${item.isCorrect ? 'text-emerald-400' : 'text-rose-400'}">${chosenText}</td>
+                    <td class="p-3 font-semibold text-emerald-300">${rightText}</td>
+                    <td class="p-3 text-center font-black ${item.isCorrect ? 'text-emerald-400' : 'text-rose-400'}">${item.isCorrect ? '✓ +0,5đ' : '✗ 0đ'}</td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function restartQuiz() {
+            clearInterval(timerInterval);
+            clearTimeout(autoNextTimeout);
+
+            document.getElementById('slideResult').classList.add('hidden');
+            document.getElementById('slideQuiz').classList.add('hidden');
+            document.getElementById('headerStudentBadge').classList.add('hidden');
+            document.getElementById('headerStudentBadge').classList.remove('flex');
+
+            document.getElementById('inputFullName').value = '';
+            document.getElementById('inputClass').value = '';
+            document.getElementById('loginError').classList.add('hidden');
+
+            const loginSlide = document.getElementById('slideLogin');
+            loginSlide.classList.remove('hidden');
+            loginSlide.classList.remove('slide-animate');
+            void loginSlide.offsetWidth;
+            loginSlide.classList.add('slide-animate');
+        }
+    </script>
+</body>
+</html>
